@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import shlex
+import time
+from datetime import datetime, timezone
 from typing import Any
 
 from localci.core.executor import execute_command
@@ -30,6 +32,7 @@ def run_pipeline(
     default_timeout = settings["default_timeout"]
     stages = configuration["stages"]
     total_stages = len(stages)
+    pipeline_start = time.perf_counter()
 
     _print_banner("LOCALCI PIPELINE")
     print()
@@ -45,9 +48,10 @@ def run_pipeline(
             "passed": 0,
             "failed": 0,
             "skipped": 0,
-            "overall_status": "SUCCESS",
+            "overall_status": "SKIPPED",
             "exit_code": SUCCESS,
             "stages": [],
+            "duration_seconds": time.perf_counter() - pipeline_start,
         }
 
     stage_results: list[dict[str, Any]] = []
@@ -72,6 +76,9 @@ def run_pipeline(
                 {
                     "name": stage_name,
                     "status": "SKIPPED",
+                    "command": list(stage["command"]),
+                    "start_time": None,
+                    "end_time": None,
                     "exit_code": None,
                     "duration": 0.0,
                     "error": reason,
@@ -86,7 +93,9 @@ def run_pipeline(
         print("Executing command...")
         print()
 
+        start_time = datetime.now(timezone.utc).isoformat()
         exec_result = execute_command(command, cwd=cwd, timeout=timeout)
+        end_time = datetime.now(timezone.utc).isoformat()
 
         if exec_result["success"]:
             status = "PASSED"
@@ -111,6 +120,9 @@ def run_pipeline(
             {
                 "name": stage_name,
                 "status": status,
+                "command": list(command),
+                "start_time": start_time,
+                "end_time": end_time,
                 "exit_code": exec_result["exit_code"],
                 "duration": exec_result["duration"],
                 "error": exec_result["error"],
@@ -118,9 +130,15 @@ def run_pipeline(
             }
         )
 
-    if failed_count == 0:
+    if failed_count == 0 and passed_count == 0 and skipped_count == total_stages:
+        overall_status = "SKIPPED"
+        exit_code = SUCCESS
+    elif failed_count == 0:
         overall_status = "SUCCESS"
         exit_code = SUCCESS
+    elif passed_count > 0:
+        overall_status = "PARTIAL"
+        exit_code = PREREQUISITE_ERROR if has_missing_executable else GENERAL_ERROR
     else:
         overall_status = "FAILED"
         exit_code = PREREQUISITE_ERROR if has_missing_executable else GENERAL_ERROR
@@ -145,4 +163,5 @@ def run_pipeline(
         "overall_status": overall_status,
         "exit_code": exit_code,
         "stages": stage_results,
+        "duration_seconds": time.perf_counter() - pipeline_start,
     }

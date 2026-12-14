@@ -140,7 +140,7 @@ class RunnerTests(unittest.TestCase):
             summary = run_pipeline(config, working_directory=self.project_directory)
 
         self.assertEqual(summary["exit_code"], GENERAL_ERROR)
-        self.assertEqual(summary["overall_status"], "FAILED")
+        self.assertEqual(summary["overall_status"], "PARTIAL")
         self.assertEqual(summary["total"], 2)
         self.assertEqual(summary["passed"], 1)
         self.assertEqual(summary["failed"], 1)
