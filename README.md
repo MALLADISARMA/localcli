@@ -1,294 +1,368 @@
 # LocalCI
 
-LocalCI is an offline-first command-line tool for checking a software project
-on your own computer. It can inspect project files, recommend pipeline stages,
-and run stages that you configure.
+LocalCI is an offline-first, cross-platform command-line tool for defining and
+running repeatable project checks locally. Configure test, compile, lint, or
+build commands as pipeline stages, run them in order, and inspect results and
+history. LocalCI does not choose or run checks automatically unless you review
+and apply its optional detection suggestions.
 
-## Current features
+## At a glance
 
-This repository contains:
+- Python 3.10+ and Python standard library only at runtime.
+- Local execution; no database, cloud service, API, or network access.
+- JSON configuration and JSON execution history stored in the project folder.
+- Sequential subprocess execution with timeout and failure handling.
+- Project scanning and recommendations for supported languages and tools.
+- Persistent history, per-stage details, and aggregate metrics.
 
-- **Phase 1 — CLI foundation:** command parsing, version/help output, project
-  initialization, and configuration cleanup.
-- **Phase 2 — Pipeline execution:** validated configuration, sequential stage
-  execution, timeouts, failure handling, and a run summary.
-- **Phase 3 — Project detection:** language, framework, and build tool
-  detection, plus pipeline stage recommendations that can optionally be
-  written to an empty configuration.
+## System design
 
-`localci status` is still a placeholder. It reports that execution history is
-planned for a future phase; LocalCI does not currently save run history.
+```text
+User command
+    |
+    v
+localci.main / cli.py  -- parse arguments and dispatch
+    |
+    +-- init / clean    -- create or remove .localci.json
+    |
+    +-- detect          -- scan -> detect evidence -> suggest stages
+    |                                      |
+    |                                      +-- optional confirmed config update
+    |
+    +-- run             -- load and validate .localci.json
+    |                       -> runner executes stages in order
+    |                       -> executor invokes each command (shell=False)
+    |                       -> recorder builds a sanitized run record
+    |                       -> storage atomically saves .localci_history.json
+    |
+    +-- history         -- read, filter, and display saved run records
+    +-- metrics         -- calculate aggregates from saved run records
+```
 
-## Requirements
+### Component responsibilities
 
-- Python 3.10 or newer
-- Python standard library only at runtime; no third-party runtime packages
-- No network access is needed to use LocalCI
+| Area | Responsibility |
+| --- | --- |
+| `localci/cli.py`, `localci/main.py`, `localci/__main__.py` | Argument parsing, command dispatch, entry points, and top-level error handling. |
+| `localci/commands/` | User-facing command workflows: initialization, detection, execution, history, metrics, status, and cleanup. |
+| `localci/core/config_loader.py` | Loads and validates `.localci.json`. |
+| `localci/core/runner.py` | Runs configured stages sequentially and builds the pipeline summary. |
+| `localci/core/executor.py` | Starts a single command as a subprocess and handles exit, timeout, and launch errors. |
+| `localci/detection/` | Scans project files and infers supported languages, frameworks, tools, and recommendations. |
+| `localci/history/recorder.py` | Converts a pipeline summary into a timestamped, sanitized record. |
+| `localci/history/storage.py` | Validates and atomically reads/writes local JSON history. |
+| `tests/` | Standard-library `unittest` suite. |
 
 ## Install
 
-From this repository's directory, install LocalCI in editable mode:
+From the LocalCI repository, install in editable mode:
 
 ```powershell
 python -m pip install -e .
 ```
 
-Then `localci` is available as a command. To use it from another project's
-virtual environment, activate that environment and install this repository:
+Alternatively, run from the source checkout:
 
 ```powershell
-python -m pip install -e E:\pipeline-cli
+python -m localci --help
 ```
 
-## Commands
+The package requires Python 3.10 or newer. Runtime dependencies are limited to
+the standard library.
 
-| Command | What it does |
-| --- | --- |
-| `localci --help` | Lists the commands and options. |
-| `localci --version` | Prints the installed LocalCI version. |
-| `localci init` | Creates `.localci.json` in the current directory. It preserves an existing file. |
-| `localci detect` | Scans the current directory and reports evidence-based detection and stage recommendations. |
-| `localci detect --apply` | Asks before adding recommendations to an existing configuration with an empty `stages` list. |
-| `localci run` | Runs configured stages sequentially. |
-| `localci status` | Displays the execution history placeholder. |
-| `localci clean` | Asks before deleting `.localci.json`. |
-| `localci clean --yes` | Deletes `.localci.json` without prompting. |
+## Quick start
 
-Commands operate on the **current directory**. Change into the project folder
-before running them.
-
-## Try detection in a Python or Java project
-
-Install LocalCI once, then open a terminal in a project folder and run:
+Run commands from the directory of the project you want LocalCI to operate on:
 
 ```powershell
-cd C:\path\to\your\python-project
-localci detect
-```
-
-For a Java project:
-
-```powershell
-cd C:\path\to\your\java-project
-localci detect
-```
-
-LocalCI detects multiple languages in monorepositories. It uses project files
-and source extensions as evidence, then prints any supported frameworks,
-build tools, and pipeline recommendations. Detection does not run the
-recommended commands.
-
-To add recommendations to a configuration, initialize first if needed, then
-apply them:
-
-```powershell
+Set-Location 'C:\path\to\your-project'
 localci init
+localci detect
+```
+
+`init` creates `.localci.json` with no stages. `detect` reports project
+evidence and suggestions but does not execute them. To add suggestions to an
+empty stages list, run `localci detect --apply`, review the prompt, then
+inspect `.localci.json` before executing anything:
+
+```powershell
 localci detect --apply
+# Review .localci.json and its commands
+localci run
+localci history
+localci metrics
 ```
 
-Review the suggestions and confirm at the prompt. Applying is allowed only
-when the configuration has an empty `stages` list. If stages already exist,
-LocalCI refuses to replace them. If you decline, the file is left unchanged.
+`detect --apply` refuses to replace a non-empty stages list. You can also edit
+the configuration yourself and add the checks your project requires.
 
-## What detection supports
+## Command reference
 
-### Languages
+All commands use the current working directory as the project directory.
 
-LocalCI currently recognizes:
+| Command | Description |
+| --- | --- |
+| `localci --help` | List commands and options. |
+| `localci --version` | Print the installed version. |
+| `localci init` | Create `.localci.json`; do not overwrite an existing file. |
+| `localci detect` | Scan the project and report detection evidence and stage suggestions. |
+| `localci detect --apply` | Offer to add suggestions to an empty stages list. |
+| `localci run` | Validate and run the configured stages; save a history record. |
+| `localci history` | List saved runs, newest first. |
+| `localci history --limit 10` | List at most the latest 10 runs. |
+| `localci history --status failed` | List failed runs. Supported statuses: `success`, `failed`, `partial`, `skipped`. |
+| `localci history --run-id <RUN_ID>` | Show a run and its stage details. |
+| `localci metrics` | Calculate metrics over all stored runs. |
+| `localci metrics --last 10` | Calculate metrics over the latest 10 runs. |
+| `localci status` | Show the legacy compatibility notice. |
+| `localci clean` | Ask before deleting `.localci.json`. |
+| `localci clean --yes` | Delete `.localci.json` without prompting. |
 
-- **Python:** `pyproject.toml`, `requirements.txt`, `setup.py`, `setup.cfg`, or
-  `.py` files
-- **Java:** Maven or Gradle files, or `.java` files
-- **JavaScript:** `package.json`, JavaScript lock files, or JavaScript source
-  files (`.js`, `.jsx`, `.mjs`, `.cjs`)
-- **TypeScript:** `tsconfig.json` or TypeScript source files (`.ts`, `.tsx`,
-  `.mts`, `.cts`); Node package files can provide additional evidence
-- **C and C++:** `CMakeLists.txt`, `Makefile`, or source files such as `.c`,
-  `.cpp`, `.cc`, and `.cxx`
-- **Go:** `go.mod` or `.go` files
-- **Rust:** `Cargo.toml` or `.rs` files
-
-The scanner skips common dependency, cache, and build directories, including
-`.git`, `.venv`, `venv`, `node_modules`, `__pycache__`, `build`, `dist`, and
-`target`. It does not change or delete project files. Inaccessible folders are
-reported as scan warnings.
-
-### Frameworks
-
-Frameworks are reported only when configuration or dependency evidence is
-found:
-
-- Python: Django, Flask, FastAPI
-- Java: Spring Boot, from Maven or Gradle configuration
-- JavaScript/TypeScript: React, Next.js, Express, from `package.json`
-  dependencies or dev dependencies
-
-### Build tools and package managers
-
-LocalCI checks project markers, lock files, wrappers, and executable
-availability on `PATH` for:
-
-- Python: pip, Poetry, uv
-- Java: Maven, Maven Wrapper, Gradle, Gradle Wrapper
-- JavaScript/TypeScript: npm, pnpm, Yarn
-- C/C++: CMake, Make
-- Go: Go toolchain
-- Rust: Cargo
-
-Detection only checks whether tools are available. It does not install tools or
-dependencies, and it does not execute builds or tests.
-
-## Pipeline recommendations
-
-Recommendations are based on detected evidence and are displayed as command
-argument arrays. They are suggestions, not guarantees that a command will
-succeed; the required tool and project dependencies may be missing.
-
-- **Python:** syntax verification with `compileall`; tests when test files or
-  pytest configuration/dependencies are found; lint only when Ruff, Flake8, or
-  Pylint configuration/dependencies are found.
-- **Maven and Gradle:** test and build recommendations for projects with their
-  corresponding build files. Local wrappers are preferred when present.
-- **JavaScript/TypeScript:** recommendations only for `test`, `lint`, and
-  `build` scripts actually declared in `package.json`; the detected package
-  manager is used.
-- **C/C++:** build recommendations for CMake or Make projects. Test
-  recommendations require evidence of a CTest registration or a Make `test` or
-  `check` target.
-- **Go:** `go test ./...` and `go build ./...` when Go project evidence exists.
-- **Rust:** `cargo test` and `cargo build` when Cargo project evidence exists.
-
-LocalCI does not execute recommendations during `detect` or `detect --apply`.
-After applying, inspect `.localci.json` before choosing to run `localci run`.
-
-Example report excerpt:
-
-```text
-Project: spring-boot-app
-
-LANGUAGE DETECTION
-Java: Detected
-
-FRAMEWORK DETECTION
-Spring Boot: Detected
-  Evidence: pom.xml
-
-BUILD SYSTEM
-Maven: Detected
-Maven executable: Available
-
-PIPELINE SUGGESTIONS
-[1] Unit Tests
-    mvn test
-    Evidence: pom.xml
-[2] Build
-    mvn package
-    Evidence: pom.xml
-```
-
-If no supported language is found, the report says so and completes without
-failing the command.
+The `--limit` and `--last` values must be positive integers. A missing history
+file is handled as an empty history; filtered empty results and unknown run IDs
+are reported clearly.
 
 ## Pipeline configuration
 
-`localci init` creates `.localci.json` with an empty `stages` list. Add stages
-manually or use `localci detect --apply` to add recommendations. A stage's
-`command` is an array of arguments; LocalCI does not invoke a shell.
-
-Example configuration:
+`localci init` creates a `.localci.json` file. Add each check as a stage with a
+human-readable name and a command argument array:
 
 ```json
 {
-    "version": "1.0",
-    "project": "my-project",
-    "settings": {
-        "stop_on_failure": true,
-        "default_timeout": 300
+  "version": "1.0",
+  "project": "my-project",
+  "settings": {
+    "stop_on_failure": true,
+    "default_timeout": 300
+  },
+  "stages": [
+    {
+      "name": "Unit tests",
+      "command": ["python", "-m", "unittest", "discover", "-s", "tests"]
     },
-    "stages": [
-        {
-            "name": "Unit Tests",
-            "command": ["python", "-m", "unittest", "discover", "-s", "tests"]
-        },
-        {
-            "name": "Build",
-            "command": ["python", "-m", "compileall", "."],
-            "timeout": 120
-        }
-    ]
+    {
+      "name": "Compile",
+      "command": ["python", "-m", "compileall", "."],
+      "timeout": 120
+    }
+  ]
 }
 ```
 
 Configuration rules:
 
-- `version` and `project` must be non-empty strings.
-- `settings.stop_on_failure` must be a boolean.
-- `settings.default_timeout` must be a positive integer in seconds.
-- `stages` must be a list. An empty list is valid.
-- Every stage must have a non-empty `name` and a non-empty list of non-empty
-  strings in `command`.
-- A stage may set `timeout` to a positive integer in seconds.
-- Unknown configuration fields are preserved and allowed.
+- `version` and `project` are non-empty strings.
+- `settings.stop_on_failure` is a boolean.
+- `settings.default_timeout` is a positive integer in seconds.
+- `stages` is a list; an empty list is valid.
+- Every stage has a non-empty `name` and a non-empty `command` list of
+  non-empty strings.
+- A stage may override the default timeout with a positive integer `timeout`.
+- Unknown configuration fields are preserved.
 
-Before writing, `detect --apply` validates the proposed configuration and uses
-an atomic file replacement. It preserves project, settings, and other valid
-fields, and never overwrites a non-empty stages list.
+Commands are invoked directly with `shell=False`. They are **not** interpreted
+by a shell: `&&`, pipes, redirects, and shell variable expansion do not work
+unless you explicitly invoke a shell yourself. Prefer separate stages for
+separate commands. On Windows, some commands may need their executable form,
+such as `npm.cmd`.
 
-## Running a configured pipeline
+### Execution behavior
 
-`localci run` validates `.localci.json` before running anything. It executes
-stages in order from the project directory with `shell=False`, captures output,
-and reports each result and a final summary.
+1. LocalCI loads and validates `.localci.json` before starting stages.
+2. Stages run sequentially from the project directory.
+3. Each stage's timeout overrides `settings.default_timeout`, when provided.
+4. With `stop_on_failure: true`, later stages are recorded as skipped after
+   the first failure. With `false`, execution continues.
+5. LocalCI prints stage output and a pipeline summary.
+6. After a completed pipeline, LocalCI attempts to save its history record.
 
-- A stage timeout overrides `settings.default_timeout`.
-- With `stop_on_failure: true`, later stages are marked skipped after the first
-  failure. With `false`, later stages still run.
-- Commands must be executable argument arrays; shell operators such as `&&`,
-  pipes, and redirection are not interpreted.
-- On Windows, some tools are batch files. If a command cannot be started,
-  configure its executable form (for example `npm.cmd`) as appropriate for
-  your environment.
+Timeouts and command-start failures count as failed stages. A history write
+warning does not replace the pipeline's exit code. An empty stages list is
+valid and exits successfully; its run is recorded with zero stages.
 
-Typical workflow:
+## Project detection
 
-```powershell
-cd C:\path\to\your-project
-localci detect
-localci init
-localci detect --apply
-# Review .localci.json
-localci run
+`localci detect` scans without changing or executing project code. It can
+recognize multiple languages in a monorepo. The scanner skips common generated
+or dependency folders such as `.git`, `.venv`, `venv`, `node_modules`,
+`__pycache__`, `build`, `dist`, and `target`; unreadable paths are reported.
+
+### Supported evidence
+
+| Category | Detection evidence |
+| --- | --- |
+| Python | `pyproject.toml`, `requirements.txt`, `setup.py`, `setup.cfg`, or `.py` files. |
+| Java | Maven/Gradle files or `.java` files. |
+| JavaScript | `package.json`, JavaScript lock files, or `.js`, `.jsx`, `.mjs`, `.cjs` files. |
+| TypeScript | `tsconfig.json` or `.ts`, `.tsx`, `.mts`, `.cts` files; Node package files can contribute evidence. |
+| C/C++ | `CMakeLists.txt`, `Makefile`, or supported C/C++ source files. |
+| Go | `go.mod` or `.go` files. |
+| Rust | `Cargo.toml` or `.rs` files. |
+
+Framework detection covers Django, Flask, FastAPI, Spring Boot, React, Next.js,
+and Express when project configuration or dependency evidence is present.
+Build-tool checks cover pip, Poetry, uv, Maven and Gradle (including wrappers),
+npm, pnpm, Yarn, CMake, Make, Go, and Cargo.
+
+Suggestions are evidence-based starting points, not guarantees that a command
+will work in a particular environment. Depending on detected project files,
+LocalCI may suggest Python compilation/tests/linting, Java or JavaScript
+scripts, C/C++ builds/tests, Go tests/builds, or Rust tests/builds. It does not
+install dependencies or execute suggestions as part of detection.
+
+## Execution history
+
+Each completed `localci run` attempts to append a record to
+`.localci_history.json` in the project directory. The file is local JSON with
+this top-level shape:
+
+```json
+{
+  "version": 1,
+  "runs": [
+    {
+      "run_id": "b7b65f57-4fef-45de-9f2d-e0c9d27858c0",
+      "timestamp": "2026-12-14T10:20:30+00:00",
+      "project": "my-project",
+      "project_path": "C:\\work\\my-project",
+      "language": "Python",
+      "status": "success",
+      "duration_seconds": 12.45,
+      "total_stages": 1,
+      "successful_stages": 1,
+      "failed_stages": 0,
+      "skipped_stages": 0,
+      "stages": [
+        {
+          "name": "Unit tests",
+          "command": "python -m unittest discover -s tests",
+          "status": "success",
+          "start_time": "2026-12-14T10:20:18+00:00",
+          "end_time": "2026-12-14T10:20:30+00:00",
+          "duration_seconds": 12.0,
+          "exit_code": 0,
+          "error": null
+        }
+      ]
+    }
+  ]
+}
 ```
+
+### How the run ID is generated
+
+The recorder calls Python's `uuid.uuid4()` once when it builds a new run
+record. This creates a random version-4 UUID formatted as 36 characters with
+hyphens, for example `b7b65f57-4fef-45de-9f2d-e0c9d27858c0`. It is not a
+sequential number and does not encode the project name, time, or run order.
+The history writer rejects duplicate IDs; if a generated ID already exists,
+the recorder attempts a fresh UUID before saving. Copy the ID from
+`localci history` to inspect its run with `--run-id`.
+
+Run timestamps are timezone-aware UTC ISO-8601 strings. Durations are measured
+with a monotonic timer. Language is the first language reported by the existing
+project detector, or `null` when no language can be detected.
+
+### Status definitions
+
+Pipeline status is separate from stage status:
+
+- `success`: no stage failed; every applicable stage passed.
+- `failed`: at least one stage failed and none passed.
+- `partial`: at least one stage passed and at least one stage failed.
+- `skipped`: no stage passed or failed because all configured stages were
+  skipped. An empty stages list exits with code `0`, records zero stages, and
+  currently carries the `skipped` history status.
+
+Individual stages are recorded as `success`, `failed`, or `skipped`.
+Skipped stages are not included in failed-stage counts. A timeout is a failed
+stage with its timeout message retained.
+
+### Storage and secret handling
+
+History is project-local; it is not synchronized or uploaded. Writes use a
+temporary file in the project folder followed by an atomic replacement.
+Existing history is loaded and appended to; malformed JSON or an invalid
+schema is reported instead of silently resetting the file. If persistence
+fails, LocalCI warns and preserves the pipeline result.
+
+Common API-key, token, password, secret, and Bearer authorization patterns are
+masked in recorded command strings and errors. Environment configurations and
+environment variable values are not stored. Sanitization is pattern-based and
+cannot recognize every secret format. Treat command arguments and history
+files as potentially sensitive; avoid putting credentials directly in
+commands, and inspect records before sharing them. Command output is displayed
+by the executor and is not included in history records.
+
+## Metrics
+
+`localci metrics` calculates values from saved records, not estimates:
+
+- Run counts are grouped by pipeline status.
+- Success rate is successful runs divided by selected runs.
+- Failure rate is failed runs divided by selected runs.
+- Average duration is the arithmetic mean for selected runs.
+- Fastest and slowest runs include their run IDs.
+- Stage counts are summed separately from pipeline-status counts.
+
+With no stored executions, counts and rates are zero and fastest/slowest runs
+are shown as `N/A`.
 
 ## Exit codes
 
-- `0`: command succeeded; a pipeline with no stages also succeeds.
-- `1`: stage failure or general error.
-- `2`: invalid JSON or configuration.
-- `3`: missing configuration or required executable.
-- `130`: interrupted with Ctrl+C.
+| Code | Meaning |
+| --- | --- |
+| `0` | Command succeeded; an empty pipeline is also a success. |
+| `1` | General error or stage failure. |
+| `2` | Invalid configuration or JSON. |
+| `3` | Missing configuration or required executable. |
+| `130` | Interrupted with Ctrl+C. |
 
-## Project layout
+## Development and tests
+
+Run the standard-library test suite from the repository root:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Check the command surface:
+
+```powershell
+python -m localci --help
+python -m localci history --help
+python -m localci metrics --help
+```
+
+## Repository layout
 
 ```text
 localci/
-├── commands/       # init, run, detect, status, clean
-├── core/           # Configuration validation and pipeline execution
-├── detection/      # Scanner, language/framework/tool detectors, suggestions
-├── utils/          # Shared constants and exceptions
+├── commands/       # CLI workflows
+├── core/           # Configuration validation, pipeline runner, executor
+├── detection/      # Project scanner and evidence-based detection
+├── history/        # Record construction and JSON persistence
+├── utils/          # Shared constants and CLI exceptions
 ├── cli.py          # Argument parsing and dispatch
-└── main.py         # Console entry point
-tests/               # unittest suite
+├── main.py         # Console-script entry point
+└── __main__.py     # python -m localci entry point
+tests/              # unittest suite
 ```
 
-## Known limitations and future work
+## Scope and limitations
 
-- Detection relies on files and declarations; source-only or unusual projects
-  may produce incomplete results. It does not execute project code to infer
-  behavior.
-- Build and test recommendations can require project-specific changes or
-  dependencies that are not installed.
-- `status` does not yet persist or display execution history.
+- Detection is based on files and declarations; it can miss unusual layouts
+  and does not infer behavior by executing project code.
+- Recommendations may require dependencies, tools, or project-specific
+  adjustments that are not installed or configured.
+- Stages run sequentially; parallel execution and dependency graphs are not
+  implemented.
+- History lives only in the project's `.localci_history.json`; moving or
+  deleting that file removes LocalCI's stored run history.
+- Credential masking is best-effort, not a substitute for keeping secrets out
+  of command arguments and logs.
+- LocalCI does not provide a web dashboard, remote storage, Git integration,
+  cloud execution, automatic dependency installation, or AI features.
 - Git integration, JSON/HTML reports, parallel execution, dependency graphs,
   Docker, Trivy, cloud services, plugins, automatic dependency installation,
   and AI features are outside the implemented phases.

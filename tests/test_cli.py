@@ -22,7 +22,7 @@ class CLITests(unittest.TestCase):
             main(["--help"])
 
         self.assertEqual(result.exception.code, SUCCESS)
-        for command in ("init", "run", "status", "clean"):
+        for command in ("init", "run", "status", "clean", "detect", "history", "metrics"):
             self.assertIn(command, output.getvalue())
 
     def test_version_has_exact_output(self) -> None:
